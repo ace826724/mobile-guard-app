@@ -4,7 +4,8 @@ import android.app.Activity;
 import android.content.Intent;
 import android.net.VpnService;
 
-import com.getcapacitor.ActivityResult;
+import androidx.activity.result.ActivityResult;
+
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -20,9 +21,9 @@ public class VpnControlPlugin extends Plugin {
         Intent intent = VpnService.prepare(getContext());
 
         if (intent == null) {
-            JSObject result = new JSObject();
-            result.put("granted", true);
-            call.resolve(result);
+            JSObject response = new JSObject();
+            response.put("granted", true);
+            call.resolve(response);
             return;
         }
 
@@ -39,7 +40,8 @@ public class VpnControlPlugin extends Plugin {
         }
 
         JSObject response = new JSObject();
-        boolean granted = result.getResultCode() == Activity.RESULT_OK;
+        boolean granted =
+                result.getResultCode() == Activity.RESULT_OK;
 
         response.put("granted", granted);
         call.resolve(response);
