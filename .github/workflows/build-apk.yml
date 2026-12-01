@@ -1,24 +1,74 @@
 name: MGA Android APK Build
 
 on:
-  workflow_dispatch:
   push:
     branches:
       - main
+    paths:
+      - 'mobile-guard-app.zip'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Extract source ZIP, test, and build APK
     runs-on: ubuntu-latest
+    timeout-minutes: 40
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (workflow and source ZIP)
         uses: actions/checkout@v4
+
+      - name: Extract and validate mobile-guard-app.zip
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ZIP_PATH="$GITHUB_WORKSPACE/mobile-guard-app.zip"
+          SOURCE_DIR="$GITHUB_WORKSPACE/.mga-build-source"
+
+          if [ ! -f "$ZIP_PATH" ]; then
+            echo "mobile-guard-app.zip was not found in the repository root."
+            exit 1
+          fi
+
+          rm -rf "$SOURCE_DIR"
+          mkdir -p "$SOURCE_DIR"
+          unzip -q "$ZIP_PATH" -d "$SOURCE_DIR"
+
+          PACKAGE_JSON="$(find "$SOURCE_DIR" -type f -name package.json -not -path '*/node_modules/*' -print -quit)"
+          if [ -z "$PACKAGE_JSON" ]; then
+            echo "The ZIP does not contain package.json."
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
+
+          for required in \
+            package-lock.json \
+            www/index.html \
+            www/main.js \
+            android/gradlew \
+            android/settings.gradle \
+            android/app/build.gradle; do
+            if [ ! -f "$PROJECT_DIR/$required" ]; then
+              echo "Required project file is missing: $required"
+              exit 1
+            fi
+          done
+
+          RELATIVE_PROJECT_DIR="${PROJECT_DIR#"$GITHUB_WORKSPACE"/}"
+          echo "MGA_PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "MGA_PROJECT_RELATIVE_DIR=$RELATIVE_PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Source project found at: $PROJECT_DIR"
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -37,23 +87,41 @@ jobs:
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
-      - name: Install dependencies
+      - name: Install JavaScript dependencies
+        working-directory: ${{ env.MGA_PROJECT_DIR }}
         run: npm ci
 
       - name: Generate Android app icons
+        working-directory: ${{ env.MGA_PROJECT_DIR }}
         run: npm run icons:generate
 
-      - name: Sync Capacitor
+      - name: Check JavaScript syntax
+        working-directory: ${{ env.MGA_PROJECT_DIR }}
+        run: node --check www/main.js
+
+      - name: Sync Capacitor Android project
+        working-directory: ${{ env.MGA_PROJECT_DIR }}
         run: npx cap sync android
 
-      - name: Run DNS unit tests and build APK
+      - name: Run unit tests and build debug APK
+        working-directory: ${{ env.MGA_PROJECT_DIR }}/android
         run: |
-          cd android
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleDebug
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
-      - name: Upload APK
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MGA-unit-test-reports
+          path: ${{ env.MGA_PROJECT_RELATIVE_DIR }}/android/app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
           name: MGA-debug-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.MGA_PROJECT_RELATIVE_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
