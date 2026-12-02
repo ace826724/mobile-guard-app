@@ -47,13 +47,7 @@ jobs:
 
           PROJECT_DIR="$(dirname "$PACKAGE_JSON")"
 
-          for required in \\
-            package-lock.json \\
-            www/index.html \\
-            www/main.js \\
-            android/gradlew \\
-            android/settings.gradle \\
-            android/app/build.gradle; do
+          for required in package-lock.json www/index.html www/main.js android/gradlew android/settings.gradle android/app/build.gradle; do
             if [ ! -f "$PROJECT_DIR/$required" ]; then
               echo "Required project file is missing: $required"
               exit 1
